@@ -1,11 +1,8 @@
-import { defineConfig } from 'vite';
+﻿import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// base './' faz o site funcionar em qualquer hospedagem (Netlify, Vercel, GitHub Pages)
+// O site publicado na raiz usa caminhos absolutos para assets.
 export default defineConfig({
-  server: {
-    allowedHosts: true,
-  },
   plugins: [react()],
-  base: './',
+  base: '/',
 });

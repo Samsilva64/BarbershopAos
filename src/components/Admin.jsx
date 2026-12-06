@@ -1,24 +1,81 @@
 import { useCallback, useEffect, useState } from 'react';
 import { online } from '../supabase';
 import {
-  getSession, onAuth, signIn, signOut, listBookings, setStatus,
+  getSession, onAuth, signIn, signOut, requestPasswordReset, updatePassword, fetchAdminSettings, listBookings, setStatus,
   blockSlot, removeBooking, saveSettings, uploadImage, removeFile,
 } from '../api';
 import { iso, waLink, fmtDay, fmtDur, fmtMoney, hm, toMin, normPhone } from '../utils';
 import { listSalons, salonName, salonHours } from '../salons';
 import { CATEGORIAS } from '../servicos';
+import base from '../data/site.json';
+import { supabase } from '../supabase';
 
 // Painel de administração  ->  abre em  /#/admin
 // Entrada com email e senha (Supabase Auth). Só os emails da tabela "admins" têm acesso.
-export default function Admin({ cfg, reload }) {
+export default function Admin({ reload }) {
   const [session, setSession] = useState(undefined); // undefined = a carregar
+  const [adminCfg, setAdminCfg] = useState(null);
+  const [mfaState, setMfaState] = useState(null);
+  const [passwordRecovery, setPasswordRecovery] = useState(() => new URLSearchParams(window.location.search).get('password-reset') === '1');
 
   useEffect(() => {
     getSession().then(setSession);
-    return onAuth(setSession);
+    return onAuth((event, nextSession) => {
+      setSession(nextSession);
+      if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);
+    });
   }, []);
 
-  const voltar = () => { window.location.hash = ''; };
+  const voltar = () => {
+    window.history.pushState({}, '', '/');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
+
+  const reloadAdmin = useCallback(async () => {
+    const s = await fetchAdminSettings();
+    if (!s) return;
+    setAdminCfg({
+      ...base,
+      phone: s.phone,
+      open: s.open_hour,
+      close: s.close_hour,
+      currency: s.currency || base.currency,
+      salon_phones: s.salon_phones || {},
+      team: s.team || [],
+      services: s.services || base.services,
+      hero_images: s.hero_images || [],
+      gallery_images: s.gallery_images || [],
+    });
+    await reload();
+  }, [reload]);
+
+  const refreshMfa = useCallback(async () => {
+    if (!session || !supabase) { setMfaState(null); return; }
+    setMfaState({ status: 'checking' });
+    const [{ data: assurance, error: assuranceError }, { data: factors, error: factorsError }] = await Promise.all([
+      supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+      supabase.auth.mfa.listFactors(),
+    ]);
+    if (assuranceError || factorsError) {
+      setMfaState({ status: 'error', message: 'Não foi possível confirmar a autenticação em duas etapas.' });
+      return;
+    }
+    if (assurance.currentLevel === 'aal2') { setMfaState({ status: 'aal2' }); return; }
+    const totpFactors = factors.totp || [];
+    const totp = totpFactors.find((factor) => factor.status === 'verified');
+    const pending = totpFactors.find((factor) => factor.status !== 'verified');
+    setMfaState(totp ? { status: 'challenge', factorId: totp.id } : { status: 'enroll', pendingFactorId: pending?.id });
+  }, [session]);
+
+  useEffect(() => {
+    if (session) refreshMfa();
+    else { setMfaState(null); setAdminCfg(null); }
+  }, [session, refreshMfa]);
+
+  useEffect(() => {
+    if (session && mfaState?.status === 'aal2') reloadAdmin();
+    else setAdminCfg(null);
+  }, [session, mfaState, reloadAdmin]);
 
   if (!online) {
     return (
@@ -33,9 +90,107 @@ export default function Admin({ cfg, reload }) {
       </section>
     );
   }
+  if (passwordRecovery && session === undefined) return <section style={{ minHeight: '100vh' }}><div className="wrap"><p>A validar o link de recuperação...</p></div></section>;
+  if (passwordRecovery) {
+    return <SetNewPassword onDone={async () => {
+      await signOut();
+      setPasswordRecovery(false);
+      window.history.replaceState({}, '', '/admin');
+      setSession(null);
+    }} />;
+  }
   if (session === undefined) return <section style={{ minHeight: '100vh' }}><div className="wrap"><p>A carregar...</p></div></section>;
   if (!session) return <Login onBack={voltar} />;
-  return <Painel cfg={cfg} reload={reload} onBack={voltar} />;
+  if (!mfaState || mfaState.status === 'checking') return <section style={{ minHeight: '100vh' }}><div className="wrap"><p>A verificar a autenticação...</p></div></section>;
+  if (mfaState.status !== 'aal2') return <MfaGate state={mfaState} onVerified={refreshMfa} onBack={voltar} />;
+  if (!adminCfg) return <section style={{ minHeight: '100vh' }}><div className="wrap"><p>A carregar definições...</p></div></section>;
+  return <Painel cfg={adminCfg} reload={reloadAdmin} onBack={voltar} />;
+}
+
+function MfaGate({ state, onVerified, onBack }) {
+  const [enrollment, setEnrollment] = useState(null);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(state.message || '');
+
+  const startEnrollment = async () => {
+    setBusy(true); setMessage('');
+    try {
+      // Remove interrupted, unverified factors before creating a fresh QR code.
+      const listed = await supabase.auth.mfa.listFactors();
+      if (listed.error) throw listed.error;
+      const pending = (listed.data.totp || []).filter((factor) => factor.status !== 'verified');
+      for (const factor of pending) {
+        const { error } = await supabase.auth.mfa.unenroll({ factorId: factor.id });
+        if (error) throw error;
+      }
+      const { data, error } = await supabase.auth.mfa.enroll({ factorType: 'totp', friendlyName: `BarberShop AOS ${Date.now()}` });
+      if (error) throw error;
+      setEnrollment(data);
+    } catch (error) {
+      const text = String(error?.message || '');
+      if (text.includes('mfa_totp_enroll_not_enabled')) setMessage('Ativa TOTP Enrollment em Supabase Authentication > Multi-Factor Authentication.');
+      else if (text.includes('mfa_ip_address_mismatch')) setMessage('A rede mudou durante a configuração. Atualiza a página e inicia novamente no mesmo dispositivo e rede.');
+      else setMessage(`Não foi possível gerar um novo QR. ${text || 'Confere as opções TOTP no Supabase e tenta novamente.'}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const verify = async (event) => {
+    event.preventDefault();
+    setBusy(true); setMessage('');
+    let error;
+    if (state.status === 'challenge') {
+      ({ error } = await supabase.auth.mfa.challengeAndVerify({ factorId: state.factorId, code: code.replace(/\D/g, '') }));
+    } else if (enrollment) {
+      const challenge = await supabase.auth.mfa.challenge({ factorId: enrollment.id });
+      if (challenge.error) error = challenge.error;
+      else ({ error } = await supabase.auth.mfa.verify({ factorId: enrollment.id, challengeId: challenge.data.id, code: code.replace(/\D/g, '') }));
+    }
+    setBusy(false);
+    if (error) { setMessage('Código inválido ou expirado. Confere o relógio do autenticador e tenta novamente.'); return; }
+    setCode('');
+    await onVerified();
+  };
+
+  return (
+    <section style={{ minHeight: '100vh' }}>
+      <div className="wrap">
+        <h2>Protege o painel</h2>
+        <p className="lead">O painel exige uma segunda etapa de autenticação com um aplicativo autenticador.</p>
+        {state.status === 'error' && <p className="err">{message}</p>}
+        {state.status === 'enroll' && !enrollment && (
+          <>
+            {state.pendingFactorId && <p>Há uma configuração anterior incompleta. Vamos removê-la e gerar um QR novo.</p>}
+            <button type="button" className="btn" disabled={busy} onClick={startEnrollment}>{busy ? 'A preparar...' : state.pendingFactorId ? 'Reiniciar configuração TOTP' : 'Configurar autenticador TOTP'}</button>
+          </>
+        )}
+        {enrollment && (
+          <div className="box">
+            <p>Leia este QR code com o seu aplicativo autenticador. Guarde a chave num local seguro.</p>
+            <img src={enrollment.totp.qr_code} alt="QR code para configurar o autenticador" />
+            <p><strong>Chave manual:</strong> <code>{enrollment.totp.secret}</code></p>
+            <details>
+              <summary>Problemas ao ler o QR?</summary>
+              <p>Adiciona uma conta manualmente no aplicativo autenticador usando a chave acima. Também podes usar esta URI otpauth:</p>
+              <code style={{ overflowWrap: 'anywhere' }}>{enrollment.totp.uri}</code>
+            </details>
+          </div>
+        )}
+        {state.status === 'challenge' && <p>Abre o aplicativo autenticador e introduz o código atual.</p>}
+        {(state.status === 'challenge' || enrollment) && (
+          <form className="book" onSubmit={verify}>
+            <label>Código de seis dígitos
+              <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" required />
+            </label>
+            <button type="submit" className="btn" disabled={busy || code.length !== 6}>{busy ? 'A verificar...' : 'Verificar e continuar'}</button>
+          </form>
+        )}
+        <p className="err">{message}</p>
+        <button type="button" className="btn alt" onClick={async () => { await signOut(); onBack(); }}>Sair</button>
+      </div>
+    </section>
+  );
 }
 
 // Mensagens do Supabase explicadas em português, para saber o que corrigir
@@ -60,6 +215,16 @@ function Login({ onBack }) {
     setMsg(conhecida ? conhecida[1] : `Erro: ${m || error.code}`);
   };
 
+  const recuperar = async () => {
+    if (!email.trim()) { setMsg('Introduz o teu email para receber o link de recuperação.'); return; }
+    const { error } = await requestPasswordReset(email.trim());
+    if (error) {
+      setMsg('Não foi possível pedir a recuperação. Confere a ligação e a configuração de URLs de redirecionamento no Supabase.');
+      return;
+    }
+    setMsg('Se este email estiver registado, receberás um link para criar uma nova senha. Confere também o spam.');
+  };
+
   return (
     <section style={{ minHeight: '100vh' }}>
       <div className="wrap">
@@ -68,8 +233,40 @@ function Login({ onBack }) {
           <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" /></label>
           <label>Senha<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" /></label>
           <button type="submit" className="btn">Entrar</button>
+          <button type="button" className="btn alt" onClick={recuperar}>Esqueci a senha</button>
           <small style={{ color: 'var(--gold)' }}>{msg}</small>
           <button type="button" className="btn alt" onClick={onBack}>Voltar ao site</button>
+        </form>
+      </div>
+    </section>
+  );
+}
+
+function SetNewPassword({ onDone }) {
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async (event) => {
+    event.preventDefault();
+    if (password.length < 8) { setMessage('A nova senha precisa ter pelo menos 8 caracteres.'); return; }
+    if (password !== confirm) { setMessage('As senhas não coincidem.'); return; }
+    setBusy(true);
+    const { error } = await updatePassword(password);
+    setBusy(false);
+    if (error) { setMessage('O link expirou ou não é válido. Solicita outro link de recuperação.'); return; }
+    setMessage('Senha atualizada.');
+    await onDone();
+  };
+  return (
+    <section style={{ minHeight: '100vh' }}>
+      <div className="wrap">
+        <h2>Definir nova senha</h2>
+        <form className="book" onSubmit={save}>
+          <label>Nova senha<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required /></label>
+          <label>Confirma a nova senha<input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" minLength={8} required /></label>
+          <button type="submit" className="btn" disabled={busy}>{busy ? 'A guardar...' : 'Guardar nova senha'}</button>
+          <small style={{ color: 'var(--gold)' }}>{message}</small>
         </form>
       </div>
     </section>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useConfig } from './config';
 import Nav from './components/Nav.jsx';
 import { Hero, Stats } from './components/Hero.jsx';
@@ -10,20 +10,31 @@ import Videos from './components/Videos.jsx';
 import About from './components/About.jsx';
 import { Cta, Footer } from './components/Footer.jsx';
 import WhatsAppButton from './components/WhatsAppButton.jsx';
-import Admin from './components/Admin.jsx';
+
+const Admin = lazy(() => import('./components/Admin.jsx'));
 
 export default function App() {
   const [cfg, reload] = useConfig();
-  const [route, setRoute] = useState(window.location.hash);
+  const [route, setRoute] = useState(() => window.location.pathname === '/admin' || window.location.hash === '#/admin');
 
   useEffect(() => {
-    const onHash = () => setRoute(window.location.hash);
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    const onRoute = () => setRoute(window.location.pathname === '/admin' || window.location.hash === '#/admin');
+    window.addEventListener('hashchange', onRoute);
+    window.addEventListener('popstate', onRoute);
+    return () => {
+      window.removeEventListener('hashchange', onRoute);
+      window.removeEventListener('popstate', onRoute);
+    };
   }, []);
 
   // O painel de administração fica em  /#/admin
-  if (route === '#/admin') return <Admin cfg={cfg} reload={reload} />;
+  if (route) {
+    return (
+      <Suspense fallback={<main className="wrap">A carregar o painel...</main>}>
+        <Admin reload={reload} />
+      </Suspense>
+    );
+  }
 
   return (
     <>

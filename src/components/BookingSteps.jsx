@@ -146,7 +146,7 @@ export function DataStep({ name, setName, digits, setDigits, domicilio, address,
             <span className="pre">+245</span>
             <input
               value={digits}
-              onChange={(e) => setDigits(e.target.value.replace(/\D/g, '').slice(0, 15))}
+              onChange={(e) => setDigits(e.target.value.replace(/\D/g, '').slice(0, 9))}
               inputMode="tel"
               autoComplete="tel-national"
               placeholder="955 000 000"

@@ -25,6 +25,7 @@ export default function WhatsAppButton({ cfg }) {
     if (!el) return undefined;
     let modo = null; // 'lugar' | 'canto'
     let timer;
+    let frame = 0;
 
     const pos = (left, top, width, height) => {
       el.style.left = left;
@@ -34,6 +35,9 @@ export default function WhatsAppButton({ cfg }) {
     };
 
     const colocar = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+      frame = 0;
       const slot = document.getElementById('wa-slot');
       const r = slot ? slot.getBoundingClientRect() : null;
       const limite = window.matchMedia(PC).matches ? LIMITE_PC : LIMITE_TEL;
@@ -48,18 +52,22 @@ export default function WhatsAppButton({ cfg }) {
       }
       if (modo === 'canto') pos(CANTO.left, CANTO.top, CANTO.width, CANTO.height);
       else pos(`${r.left}px`, `${r.top}px`, `${r.width}px`, `${r.height}px`); // colado ao lugar na grelha
+      });
     };
 
     colocar();
+    const slot = document.getElementById('wa-slot');
+    const observer = slot && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(colocar) : null;
+    if (slot && observer) observer.observe(slot);
     window.addEventListener('scroll', colocar, { passive: true });
     window.addEventListener('resize', colocar);
     window.addEventListener('load', colocar);
-    const iv = setInterval(colocar, 600); // acerta o lugar enquanto as imagens carregam
     return () => {
+      if (frame) cancelAnimationFrame(frame);
+      if (observer) observer.disconnect();
       window.removeEventListener('scroll', colocar);
       window.removeEventListener('resize', colocar);
       window.removeEventListener('load', colocar);
-      clearInterval(iv);
       clearTimeout(timer);
     };
   }, []);

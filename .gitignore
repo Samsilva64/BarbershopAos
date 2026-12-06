@@ -1,3 +1,10 @@
-node_modules
-dist
-.env
+node_modules/
+dist/
+.env*
+!.env.example
+supabase/functions/.env*
+supabase/.env*
+README.local.md
+supabase/SECURITY_SETUP.md
+.chrome-render-profile/
+capa-workana-barbershop-aos.png

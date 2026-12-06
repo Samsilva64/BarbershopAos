@@ -84,9 +84,7 @@ export default function Gallery({ cfg = {} }) {
           <div className="gstage g3">
             {mostradas.map((idx, j) => (
               <button key={j} type="button" className="gbtn" onClick={() => setAberta(idx)} aria-label="Abrir a galeria de fotos">
-                {fotos.map((f, m) => (
-                  <img key={`${f.src}-${m}`} src={f.src} alt={f.alt} className={m === idx ? 'on' : ''} />
-                ))}
+                <img className="on" src={fotos[idx].src} alt={fotos[idx].alt} loading="lazy" decoding="async" />
               </button>
             ))}
             <p className="gcap2">Toca para ver todas as fotos</p>
@@ -94,9 +92,7 @@ export default function Gallery({ cfg = {} }) {
         ) : (
           <div className="gstage">
             <button type="button" className="gbtn" onClick={() => setAberta(atual)} aria-label="Abrir a galeria de fotos">
-              {fotos.map((f, m) => (
-                <img key={`${f.src}-${m}`} src={f.src} alt={f.alt} className={m === atual ? 'on' : ''} />
-              ))}
+              <img className="on" src={fotos[atual].src} alt={fotos[atual].alt} loading="lazy" decoding="async" />
               <span className="gcap">Toca para ver todas as fotos</span>
             </button>
           </div>
@@ -162,14 +158,14 @@ function Lightbox({ fotos, start, onClose }) {
         }}
       >
         {lista.length > 1 && <button type="button" className="lbnav l" onClick={() => ir(-1)} aria-label="Foto anterior">‹</button>}
-        <img src={f.src} alt={f.alt} />
+        <img src={f.src} alt={f.alt} decoding="async" />
         {lista.length > 1 && <button type="button" className="lbnav r" onClick={() => ir(1)} aria-label="Foto seguinte">›</button>}
       </div>
       <p className="lbcap">{f.caption ? `${f.caption} · ` : ''}{idx + 1} / {lista.length}</p>
       <div className="lbthumbs">
         {lista.map((x, k) => (
           <button key={`${x.src}-${k}`} type="button" className={k === idx ? 'on' : ''} onClick={() => setPos(k)} aria-label={`Foto ${k + 1}`}>
-            <img src={x.src} alt="" />
+            <img src={x.src} alt="" loading="lazy" decoding="async" />
           </button>
         ))}
       </div>

@@ -1,0 +1,7 @@
+project_id = "barbershop-aos"
+
+[functions.create-booking]
+verify_jwt = true
+
+[functions.notify-booking]
+verify_jwt = true

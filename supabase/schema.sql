@@ -26,6 +26,8 @@ insert into public.settings (id) values (1) on conflict (id) do nothing;
 -- 2) Marcações (hora local de Bissau, que é igual à hora UTC)
 create table if not exists public.bookings (
   id uuid primary key default gen_random_uuid(),
+  request_id uuid,
+  request_fingerprint text,
   created_at timestamptz not null default now(),
   service text not null,
   professional text not null default 'geral',
@@ -46,6 +48,8 @@ create table if not exists public.bookings (
     exclude using gist (professional with =, tsrange(starts_at, ends_at) with &&)
     where (status <> 'cancelada')
 );
+create unique index if not exists bookings_request_id_uidx
+  on public.bookings (request_id) where request_id is not null;
 
 -- 3) Quem é administrador
 create table if not exists public.admins (email text primary key);
@@ -53,9 +57,12 @@ insert into public.admins (email) values ('EMAIL_DO_ADMIN@exemplo.com') on confl
 alter table public.admins enable row level security; -- sem políticas: ninguém lê pela API
 
 create or replace function public.is_admin()
-returns boolean language sql security definer set search_path = public stable as $$
-  select exists (select 1 from public.admins where email = (auth.jwt() ->> 'email'));
+returns boolean language sql security definer set search_path = '' stable as $$
+  select (auth.jwt() ->> 'aal') = 'aal2'
+    and exists (select 1 from public.admins where email = (auth.jwt() ->> 'email'));
 $$;
+revoke execute on function public.is_admin() from public, anon;
+grant execute on function public.is_admin() to authenticated;
 
 -- 4) Horas ocupadas, sem mostrar nomes nem telefones
 create or replace view public.busy_slots as
@@ -68,22 +75,11 @@ grant select on public.busy_slots to anon, authenticated;
 alter table public.settings enable row level security;
 alter table public.bookings enable row level security;
 
-create policy "settings: todos leem" on public.settings
-  for select using (true);
+create policy "settings: admins leem" on public.settings
+  for select to authenticated using (public.is_admin());
 create policy "settings: admin altera" on public.settings
   for update to authenticated using (public.is_admin()) with check (public.is_admin());
 
-create policy "bookings: clientes criam" on public.bookings
-  for insert to anon, authenticated
-  with check (
-    status = 'pendente'
-    and starts_at > (now() at time zone 'utc') - interval '5 minutes'
-    and ends_at - starts_at <= interval '8 hours'
-    and length(name) between 1 and 80
-    and length(phone) between 5 and 30
-    and length(service) <= 300
-    and (email is null or length(email) <= 120)
-  );
 create policy "bookings: admin cria" on public.bookings
   for insert to authenticated with check (public.is_admin());
 create policy "bookings: admin le" on public.bookings
@@ -94,9 +90,60 @@ create policy "bookings: admin apaga" on public.bookings
   for delete to authenticated using (public.is_admin());
 
 -- 6) Permissões da Data API (as regras acima, em Row Level Security, continuam a mandar)
-grant select on public.settings to anon, authenticated;
+grant select on public.settings to authenticated;
 grant update on public.settings to authenticated;
-grant insert on public.bookings to anon, authenticated;
+grant insert on public.bookings to authenticated;
 grant select, update, delete on public.bookings to authenticated;
+
+-- Projeção pública: telefones privados da equipa e dos gerentes nunca saem da base.
+create or replace view public.settings_public as
+select
+  s.id, s.phone, s.open_hour, s.close_hour, s.currency,
+  s.hero_images, s.gallery_images, s.services,
+  coalesce(
+    (select jsonb_agg(member.value - 'phone' order by member.ordinality)
+     from jsonb_array_elements(coalesce(s.team, '[]'::jsonb)) with ordinality as member(value, ordinality)),
+    '[]'::jsonb
+  ) as team
+from public.settings as s
+where s.id = 1;
+grant select on public.settings_public to anon, authenticated;
+
+-- Limitador privado usado somente pela Edge Function create-booking.
+create table if not exists public.booking_rate_limits (
+  phone_hash text primary key check (phone_hash ~ '^[a-f0-9]{64}$'),
+  window_started_at timestamptz not null default now(),
+  attempts integer not null default 1 check (attempts > 0)
+);
+alter table public.booking_rate_limits enable row level security;
+revoke all on public.booking_rate_limits from public, anon, authenticated;
+grant all on public.booking_rate_limits to service_role;
+create index if not exists booking_rate_limits_window_idx
+  on public.booking_rate_limits (window_started_at);
+
+create or replace function public.claim_booking_rate_limit(p_phone_hash text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare allowed boolean;
+begin
+  if p_phone_hash !~ '^[a-f0-9]{64}$' then return false; end if;
+  delete from public.booking_rate_limits
+    where window_started_at < now() - interval '2 days';
+  insert into public.booking_rate_limits (phone_hash, window_started_at, attempts)
+  values (p_phone_hash, now(), 1)
+  on conflict (phone_hash) do update
+    set attempts = case
+          when public.booking_rate_limits.window_started_at < now() - interval '1 hour' then 1
+          else public.booking_rate_limits.attempts + 1
+        end,
+        window_started_at = case
+          when public.booking_rate_limits.window_started_at < now() - interval '1 hour' then now()
+          else public.booking_rate_limits.window_started_at
+        end
+  returning attempts <= 5 into allowed;
+  return allowed;
+end;
+$$;
+revoke all on function public.claim_booking_rate_limit(text) from public, anon, authenticated;
+grant execute on function public.claim_booking_rate_limit(text) to service_role;
 
 -- 7) Slide da página inicial (fotos): corre também o ficheiro update-slide.sql

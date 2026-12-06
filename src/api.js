@@ -6,6 +6,13 @@ const off = { data: null, error: { code: 'offline' } };
 // ---------- público ----------
 export async function fetchSettings() {
   if (!supabase) return null;
+  const { data, error } = await supabase.from('settings_public').select('*').eq('id', 1).maybeSingle();
+  return error ? null : data;
+}
+
+// Só é chamada depois de o Supabase Auth confirmar uma sessão administrativa.
+export async function fetchAdminSettings() {
+  if (!supabase) return null;
   const { data, error } = await supabase.from('settings').select('*').eq('id', 1).maybeSingle();
   return error ? null : data;
 }
@@ -23,34 +30,27 @@ export async function fetchBusy(day) {
 
 export async function createBooking(b) {
   if (!supabase) return off;
-  const { error } = await supabase.from('bookings').insert(b);
-  return { error };
-}
-
-// Pede à função "notify-booking" para avisar o barbeiro por WhatsApp.
-export async function notifyBooking(id) {
-  if (!supabase) return { ok: false, motivo: 'Supabase não está configurado neste site.' };
+  let data;
+  let error;
   try {
-    const r = await Promise.race([
-      supabase.functions.invoke('notify-booking', { body: { id } }),
-      new Promise((res) => setTimeout(() => res({ error: { message: 'A função notify-booking demorou mais de 15 segundos.' } }), 15000)),
-    ]);
-    if (r.error) {
-      let motivo = r.error.message || 'Não foi possível contactar a função notify-booking.';
-      if (r.error.context && typeof r.error.context.json === 'function') {
-        try {
-          const detalhe = await r.error.context.json();
-          motivo = detalhe.motivo || motivo;
-        } catch {
-          // A resposta pode não ter um corpo JSON.
-        }
-      }
-      return { ok: false, motivo };
-    }
-    return { ok: Boolean(r.data && r.data.ok), motivo: r.data && r.data.motivo };
+    ({ data, error } = await supabase.functions.invoke('create-booking', { body: b }));
   } catch (e) {
-    return { ok: false, motivo: e.message || 'Falha de rede ao contactar notify-booking.' };
+    return { error: { code: 'network', message: e.message || 'Falha de rede.' } };
   }
+  if (error) {
+    let detail;
+    if (error.context && typeof error.context.json === 'function') {
+      try { detail = await error.context.json(); } catch { /* resposta sem JSON */ }
+    }
+    return {
+      error: {
+        code: detail?.code || error.context?.status || error.code,
+        message: detail?.message || error.message,
+      },
+    };
+  }
+  if (!data?.ok) return { error: { code: data?.code || 'booking_failed', message: data?.message || 'Pedido recusado.' } };
+  return { id: data.id, notified: Boolean(data.notified), notifyReason: data.notifyReason || '' };
 }
 
 // ---------- administrador ----------
@@ -62,12 +62,20 @@ export async function getSession() {
 
 export function onAuth(cb) {
   if (!supabase) return () => {};
-  const { data } = supabase.auth.onAuthStateChange((_e, session) => cb(session));
+  const { data } = supabase.auth.onAuthStateChange((event, session) => cb(event, session));
   return () => data.subscription.unsubscribe();
 }
 
 export const signIn = (email, password) =>
   supabase ? supabase.auth.signInWithPassword({ email, password }) : Promise.resolve(off);
+
+export const requestPasswordReset = (email) =>
+  supabase
+    ? supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/admin?password-reset=1` })
+    : Promise.resolve(off);
+
+export const updatePassword = (password) =>
+  supabase ? supabase.auth.updateUser({ password }) : Promise.resolve(off);
 
 export const signOut = () => (supabase ? supabase.auth.signOut() : Promise.resolve());
 

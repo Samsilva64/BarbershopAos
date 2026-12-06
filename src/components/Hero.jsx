@@ -21,9 +21,7 @@ function Slides({ images }) {
   return (
     <>
       <div className="hero-bg" aria-hidden="true">
-        {images.map((src, k) => (
-          <img key={`${src}-${k}`} src={src} alt="" className={k === atual ? 'on' : ''} />
-        ))}
+        {images[atual] && <img key={images[atual]} src={images[atual]} alt="" className="on" fetchPriority={atual === 0 ? 'high' : 'auto'} decoding="async" />}
       </div>
     </>
   );
@@ -52,7 +50,7 @@ export function Hero({ cfg }) {
             {P(cfg.close)}h. {notaHorarios(cfg)} Visita-nos, esperamos por ti.
           </p>
         </div>
-        <img className="logo" src={img('logo.jpg')} alt="Logo BarberShop AOS" />
+        <img className="logo" src={img('logo.jpg')} alt="Logo BarberShop AOS" loading="lazy" decoding="async" />
       </div>
       {/* Botões no fundo do ecrã, 2 por linha: Ligar | WhatsApp  /  TikTok | Instagram */}
       <div className="hbtns">
