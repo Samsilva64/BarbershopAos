@@ -10,47 +10,6 @@ const LABELS = {
   dados: 'Dados', confirmar: 'Confirmar', pagamento: 'Pagamento',
 };
 
-const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY || '';
-
-function HumanCheck({ onToken }) {
-  const ref = useRef(null);
-  const widget = useRef(null);
-
-  useEffect(() => {
-    if (!TURNSTILE_SITE_KEY || !ref.current) return undefined;
-    let script = document.getElementById('cloudflare-turnstile');
-    const render = () => {
-      if (!window.turnstile || !ref.current || widget.current !== null) return;
-      widget.current = window.turnstile.render(ref.current, {
-        sitekey: TURNSTILE_SITE_KEY,
-        callback: onToken,
-        'expired-callback': () => onToken(''),
-        'error-callback': () => onToken(''),
-      });
-    };
-    if (!script) {
-      script = document.createElement('script');
-      script.id = 'cloudflare-turnstile';
-      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-      script.async = true;
-      script.defer = true;
-      document.head.appendChild(script);
-    }
-    script.addEventListener('load', render);
-    render();
-    return () => {
-      script.removeEventListener('load', render);
-      if (widget.current !== null && window.turnstile) window.turnstile.remove(widget.current);
-      widget.current = null;
-    };
-  }, [onToken]);
-
-  if (!TURNSTILE_SITE_KEY) {
-    return <p className="err">A proteção anti-robôs ainda não foi configurada; a marcação automática está temporariamente desativada.</p>;
-  }
-  return <div ref={ref} aria-label="Verificação anti-robôs" />;
-}
-
 // Marcação em etapas: Salão > Serviço > Profissional > Horário > Dados > Confirmar > Pagamento.
 // Com Supabase: grava na base de dados e a hora fica bloqueada para todos (sem sobreposição).
 // Sem Supabase (modo simples): no fim, o pedido segue por WhatsApp.
@@ -74,8 +33,6 @@ export default function Booking({ cfg }) {
   const [sending, setSending] = useState(false);
   const [msg, setMsg] = useState('');
   const [done, setDone] = useState(null);
-  const [captchaToken, setCaptchaToken] = useState('');
-  const [captchaReset, setCaptchaReset] = useState(0);
   const requestRef = useRef({ id: uuid(), signature: '' });
 
   // A etapa "Profissional" só aparece quando o salão escolhido tem 2 ou mais barbeiros
@@ -197,7 +154,6 @@ export default function Booking({ cfg }) {
   const requestSignature = JSON.stringify({ salon, sel, proId, day, time, name, digits, address, payment });
 
   const concluir = async () => {
-    if (online && !captchaToken) { setMsg('Conclui a verificação anti-robôs.'); return; }
     const pid = livre(time);
     if (!pid) { setMsg('Essa hora acabou de ser ocupada. Escolhe outra.'); setTime(null); setStep(keys.indexOf('horario')); refresh(); return; }
     const waPhone = normPhone((cfg.salon_phones || {})[salon] || cfg.phone);
@@ -221,7 +177,6 @@ export default function Booking({ cfg }) {
       }
       const result = await createBooking({
         requestId: requestRef.current.id,
-        captchaToken,
         serviceIndexes: sel,
         salon,
         professional: pid,
@@ -232,16 +187,12 @@ export default function Booking({ cfg }) {
         address: domicilio ? address.trim() : '',
         payment,
       });
-      setCaptchaToken('');
-      setCaptchaReset((n) => n + 1);
       const { error } = result;
       if (error) {
         setSending(false);
         if (error.code === 'slot_taken' || error.code === '23P01' || error.code === 409) {
           setMsg('Essa hora acabou de ser ocupada. Escolhe outra.');
           setTime(null); setStep(keys.indexOf('horario')); refresh();
-        } else if (error.code === 'captcha') {
-          setMsg('A verificação expirou ou falhou. Faz a verificação novamente.');
         } else {
           setMsg('Não foi possível confirmar a marcação. Contacta a barbearia antes de repetir o pedido.');
         }
@@ -329,12 +280,11 @@ export default function Booking({ cfg }) {
             )}
             {key === 'pagamento' && <PayStep cfg={cfg} payment={payment} setPay={setPay} total={total} mais={mais} />}
           </div>
-          {key === 'pagamento' && online && <HumanCheck key={captchaReset} onToken={setCaptchaToken} />}
           <p className="err">{msg || (!pode ? dica : '')}</p>
           <div className="wnav">
             <button type="button" className="btn alt" disabled={step === 0} onClick={() => { setMsg(''); setStep(step - 1); }}>← Voltar</button>
             {ultimo ? (
-              <button type="button" className="btn" disabled={!pode || (online && !captchaToken) || sending} onClick={concluir}>
+              <button type="button" className="btn" disabled={!pode || sending} onClick={concluir}>
                 {sending ? 'A marcar...' : 'Concluir marcação'}
               </button>
             ) : (

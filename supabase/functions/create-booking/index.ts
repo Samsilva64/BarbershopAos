@@ -51,19 +51,6 @@ const headers = (extra: Record<string, string> = {}) => ({
   ...extra,
 });
 
-async function verifyHuman(token: string, hostname: string) {
-  const secret = env('TURNSTILE_SECRET_KEY');
-  if (!secret) throw new Error('TURNSTILE_SECRET_KEY is not configured');
-  const body = new URLSearchParams({ secret, response: token });
-  const result = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!result.ok) throw new Error('Turnstile verification service unavailable');
-  const data = await result.json();
-  return data.success === true && data.hostname === hostname;
-}
-
 async function claimRateLimit(phone: string) {
   const phoneHash = await hmacPhone(phone);
   const result = await fetch(`${SUPABASE_URL}/rest/v1/rpc/claim_booking_rate_limit`, {
@@ -160,17 +147,12 @@ async function handle(req: Request) {
     const address = cleanText(input.address, 80);
     const payment = cleanText(input.payment, 80);
     const serviceIndexes = input.serviceIndexes;
-    const token = String(input.captchaToken || '');
 
     if (name.length < 1 || phoneDigits.length < 7 || phoneDigits.length > 9) reject('input', 'Confere o nome e o número de telefone.');
     if (!['lago', 'mercado'].includes(salon)) reject('input', 'Salão inválido.');
     if (payment && !PAYMENT_OPTIONS.includes(payment)) reject('input', 'Forma de pagamento inválida.');
     if (!Array.isArray(serviceIndexes) || serviceIndexes.length < 1 || serviceIndexes.length > 10 || serviceIndexes.some((n: unknown) => !Number.isInteger(n) || Number(n) < 0) || new Set(serviceIndexes).size !== serviceIndexes.length) reject('input', 'Serviço inválido.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{2}:\d{2}$/.test(time)) reject('input', 'Data ou hora inválida.');
-    if (!token || token.length > 2048) reject('captcha', 'Faz novamente a verificação anti-robôs.', 400);
-
-    const originHost = new URL(origin).hostname;
-    if (!await verifyHuman(token, originHost)) reject('captcha', 'A verificação anti-robôs expirou ou falhou. Tenta novamente.', 400);
     if (!await claimRateLimit(phone)) reject('rate_limit', 'Atingiste o limite temporário de pedidos. Tenta novamente mais tarde.', 429);
 
     const settings = await readSettings();

@@ -23,7 +23,7 @@ Os ficheiros finais são gerados em `dist/`. A aplicação pode ser publicada em
 
 ## Configuração
 
-Copie `.env.example` para `.env` e preencha as variáveis públicas necessárias para o ambiente local. Para produção, configure as variáveis de build no alojamento. A integração de marcações depende também de configuração no Supabase e no serviço anti-robôs.
+Copie `.env.example` para `.env` e preencha as variáveis públicas necessárias para o ambiente local. Para produção, configure as variáveis de build no alojamento. A integração de marcações depende também da configuração no Supabase.
 
 O `.env` e as instruções operacionais locais não devem ser adicionados ao repositório. Consulte os ficheiros de configuração e migração em `supabase/` ao preparar uma instância própria.
 

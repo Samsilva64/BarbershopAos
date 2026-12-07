@@ -48,7 +48,7 @@ $$;
 revoke execute on function public.is_admin() from public, anon;
 grant execute on function public.is_admin() to authenticated;
 
--- Reservas de clientes passam pela Edge Function, que valida CAPTCHA e campos.
+-- Reservas de clientes passam pela Edge Function, que valida campos e aplica limite de tentativas.
 drop policy if exists "bookings: clientes criam" on public.bookings;
 drop policy if exists "bookings: admin cria" on public.bookings;
 create policy "bookings: admin cria" on public.bookings
