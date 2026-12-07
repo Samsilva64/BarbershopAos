@@ -1,4 +1,5 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
 # BarberShop AOS
 
 Site da BarberShop AOS, construído com React e Vite. Inclui página de serviços, galeria, vídeos, marcações online e painel administrativo integrado ao Supabase.
@@ -38,3 +39,7 @@ O `.env` e as instruções operacionais locais não devem ser adicionados ao rep
 Preços, contactos, fotografias, redes sociais e textos são específicos da BarberShop AOS. Substitua-os pelos seus próprios dados antes de reutilizar o projeto. Não reutilize fotografias ou dados pessoais sem autorização.
 =======
 
+=======
+# BarbershopAos
+BarbershopAos-7/12/2026 site prara barbearia de praça e batonha em bissau
+>>>>>>> origin/main
